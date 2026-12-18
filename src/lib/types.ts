@@ -24,6 +24,7 @@ export type YouTubeChannel = {
 };
 
 export type StrategyInsight = {
+  video_ids?: string[];
   content_theme: string;
   strategy_summary: string;
   virality_reason: string;

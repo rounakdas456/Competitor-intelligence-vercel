@@ -2,6 +2,9 @@
   "name": "competitor-intelligence-vercel",
   "version": "1.0.0",
   "private": true,
+  "overrides": {
+    "postcss": "8.5.35"
+  },
   "scripts": {
     "dev": "next dev",
     "build": "next build",
@@ -10,9 +13,9 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@next/env": "15.5.10",
+    "@next/env": "15.5.31",
     "lucide-react": "0.468.0",
-    "next": "15.5.10",
+    "next": "15.5.31",
     "postgres": "3.4.5",
     "react": "^19.0.3",
     "react-dom": "^19.0.3",
@@ -23,7 +26,7 @@
     "@types/react": "19.0.2",
     "@types/react-dom": "19.0.2",
     "eslint": "9.17.0",
-    "eslint-config-next": "15.5.10",
+    "eslint-config-next": "15.5.31",
     "typescript": "5.7.2"
   }
 }

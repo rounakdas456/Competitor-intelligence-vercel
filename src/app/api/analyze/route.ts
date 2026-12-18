@@ -1,10 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { analyzeStrategy, analyzeThumbnail } from "@/lib/gemini";
 import {
-  storeInsight,
+  saveReport,
+  getAnalysisBundle,
   storeThumbnailAnalysis,
-  upsertCompetitor,
-  upsertPosts
 } from "@/lib/db";
 import { optionalEnv } from "@/lib/env";
 import { calculateKpis, normalizeHandle } from "@/lib/metrics";
@@ -19,16 +18,29 @@ export async function POST(request: NextRequest) {
     const body = await request.json();
     const handle = normalizeHandle(body.handle || "");
     const includeThumbnails = body.includeThumbnails === true;
-    const maxResults = Number(body.maxResults || optionalEnv("DEFAULT_VIDEO_LIMIT", "12"));
+    const maxResults = Math.max(
+      1,
+      Math.min(
+        24,
+        parseInt(
+          body.maxResults || optionalEnv("DEFAULT_VIDEO_LIMIT", "12"),
+          10,
+        ) || 12,
+      ),
+    );
 
     const { channel, videos } = await fetchChannelAnalysis(handle, maxResults);
-    const [competitor, analysis] = await Promise.all([
-      upsertCompetitor(channel),
-      analyzeStrategy(channel, videos)
-    ]);
-
-    const posts = await upsertPosts(competitor.id, videos);
-    const insight = await storeInsight(competitor.id, channel.handle, analysis);
+    if (!videos.length)
+      return NextResponse.json(
+        { error: "This channel has no public uploads to analyze." },
+        { status: 422 },
+      );
+    const analysis = await analyzeStrategy(channel, videos);
+    const { competitor, posts, insight } = await saveReport(
+      channel,
+      videos,
+      analysis,
+    );
 
     const thumbnailRows = [];
     if (includeThumbnails) {
@@ -41,7 +53,11 @@ export async function POST(request: NextRequest) {
         try {
           const thumbnail = await analyzeThumbnail(video);
           const post = posts.find((item) => item.video_id === video.video_id);
-          const row = await storeThumbnailAnalysis(competitor.id, post?.id || null, thumbnail);
+          const row = await storeThumbnailAnalysis(
+            competitor.id,
+            post?.id || null,
+            thumbnail,
+          );
           thumbnailRows.push(row);
         } catch {
           // Thumbnail analysis should enrich the report, not block core strategy output.
@@ -49,19 +65,25 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    const stored = await getAnalysisBundle(channel.handle);
     return NextResponse.json({
       handle: channel.handle,
       channel: competitor,
       videos: posts,
       insight,
-      thumbnails: thumbnailRows,
-      kpis: calculateKpis(videos, 1, thumbnailRows.length),
-      storage: { status: "saved" }
+      thumbnails: stored?.thumbnails || thumbnailRows,
+      chats: stored?.chats || [],
+      kpis: calculateKpis(
+        videos,
+        1,
+        stored?.thumbnails.length ?? thumbnailRows.length,
+      ),
+      storage: { status: "saved" },
     });
   } catch (error) {
     return NextResponse.json(
       { error: error instanceof Error ? error.message : "Analysis failed" },
-      { status: 500 }
+      { status: 500 },
     );
   }
 }

@@ -1,15 +1,30 @@
 import postgres from "postgres";
-import type { StrategyInsight, ThumbnailInsight, YouTubeChannel, YouTubeVideo } from "./types";
+import type {
+  StrategyInsight,
+  ThumbnailInsight,
+  YouTubeChannel,
+  YouTubeVideo,
+} from "./types";
 
 type DbRow = Record<string, any>;
 type DbRows = DbRow[];
-type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
+type JsonValue =
+  | string
+  | number
+  | boolean
+  | null
+  | JsonValue[]
+  | { [key: string]: JsonValue };
 
 let client: postgres.Sql<any> | null = null;
 let schemaReady = false;
 
 function toJsonValue(value: unknown): JsonValue {
-  if (value === null || typeof value === "string" || typeof value === "boolean") {
+  if (
+    value === null ||
+    typeof value === "string" ||
+    typeof value === "boolean"
+  ) {
     return value;
   }
 
@@ -25,7 +40,7 @@ function toJsonValue(value: unknown): JsonValue {
     return Object.fromEntries(
       Object.entries(value as Record<string, unknown>)
         .filter(([, item]) => item !== undefined)
-        .map(([key, item]) => [key, toJsonValue(item)])
+        .map(([key, item]) => [key, toJsonValue(item)]),
     );
   }
 
@@ -43,7 +58,7 @@ export function sql() {
       max: 3,
       idle_timeout: 10,
       connect_timeout: 20,
-      prepare: false
+      prepare: false,
     });
   }
   return client;
@@ -131,12 +146,19 @@ export async function ensureSchema() {
   await db`create index if not exists idx_insights_competitor_created on ci_insights(competitor_id, created_at desc)`;
   await db`create index if not exists idx_thumbnail_competitor_created on ci_thumbnail_analyses(competitor_id, created_at desc)`;
 
+  await db`alter table ci_competitors enable row level security`;
+  await db`alter table ci_posts enable row level security`;
+  await db`alter table ci_insights enable row level security`;
+  await db`alter table ci_thumbnail_analyses enable row level security`;
+  await db`alter table ci_chat_messages enable row level security`;
   schemaReady = true;
 }
 
-export async function upsertCompetitor(channel: YouTubeChannel): Promise<DbRow> {
-  await ensureSchema();
-  const [competitor] = await sql()`
+async function upsertCompetitor(
+  channel: YouTubeChannel,
+  db: postgres.TransactionSql<any>,
+): Promise<DbRow> {
+  const [competitor] = await db`
     insert into ci_competitors (handle, channel_id, title, description, thumbnail_url, updated_at)
     values (${channel.handle}, ${channel.channel_id}, ${channel.title}, ${channel.description}, ${channel.thumbnail_url}, now())
     on conflict (channel_id)
@@ -151,12 +173,15 @@ export async function upsertCompetitor(channel: YouTubeChannel): Promise<DbRow> 
   return competitor;
 }
 
-export async function upsertPosts(competitorId: string, videos: YouTubeVideo[]): Promise<DbRows> {
-  await ensureSchema();
+async function upsertPosts(
+  competitorId: string,
+  videos: YouTubeVideo[],
+  db: postgres.TransactionSql<any>,
+): Promise<DbRows> {
   const rows: DbRows = [];
   for (const video of videos) {
     const rawData = toJsonValue(video.raw_data ?? {});
-    const [row] = await sql()`
+    const [row] = await db`
       insert into ci_posts (
         competitor_id, video_id, title, description, thumbnail_url, video_url,
         views, likes, comments, engagement_rate, published_at, raw_data, updated_at
@@ -185,10 +210,14 @@ export async function upsertPosts(competitorId: string, videos: YouTubeVideo[]):
   return rows;
 }
 
-export async function storeInsight(competitorId: string, handle: string, analysis: StrategyInsight): Promise<DbRow> {
-  await ensureSchema();
+async function storeInsight(
+  competitorId: string,
+  handle: string,
+  analysis: StrategyInsight,
+  db: postgres.TransactionSql<any>,
+): Promise<DbRow> {
   const fullAnalysis = toJsonValue(analysis);
-  const [row] = await sql()`
+  const [row] = await db`
     insert into ci_insights (
       competitor_id, handle, content_theme, strategy_summary, virality_reason,
       audience_type, emotional_hook, confidence_score, full_analysis
@@ -205,7 +234,7 @@ export async function storeInsight(competitorId: string, handle: string, analysi
 export async function storeThumbnailAnalysis(
   competitorId: string,
   postId: string | null,
-  analysis: ThumbnailInsight
+  analysis: ThumbnailInsight,
 ): Promise<DbRow> {
   await ensureSchema();
   const fullAnalysis = toJsonValue(analysis);
@@ -238,7 +267,7 @@ export async function storeChat(
   handle: string,
   competitorId: string | null,
   question: string,
-  answer: string
+  answer: string,
 ): Promise<DbRow> {
   await ensureSchema();
   const [row] = await sql()`
@@ -249,9 +278,12 @@ export async function storeChat(
   return row;
 }
 
-export async function getCompetitorByHandle(handle: string): Promise<DbRow | null> {
+export async function getCompetitorByHandle(
+  handle: string,
+): Promise<DbRow | null> {
   await ensureSchema();
-  const [row] = await sql()`select * from ci_competitors where lower(handle) = lower(${handle}) limit 1`;
+  const [row] =
+    await sql()`select * from ci_competitors where lower(handle) = lower(${handle}) limit 1`;
   return row || null;
 }
 
@@ -270,14 +302,44 @@ export async function getAnalysisBundle(handle: string): Promise<{
     sql()`select * from ci_posts where competitor_id = ${competitor.id} order by published_at desc limit 30`,
     sql()`select * from ci_insights where competitor_id = ${competitor.id} order by created_at desc limit 10`,
     sql()`select * from ci_thumbnail_analyses where competitor_id = ${competitor.id} order by updated_at desc limit 12`,
-    sql()`select * from ci_chat_messages where competitor_id = ${competitor.id} order by created_at desc limit 6`
+    sql()`select * from ci_chat_messages where competitor_id = ${competitor.id} order by created_at desc limit 6`,
   ]);
 
+  const ids = insights[0]?.full_analysis?.video_ids;
+  if (Array.isArray(ids)) {
+    const selected = new Set(ids);
+    return {
+      competitor,
+      posts: posts.filter((p) => selected.has(p.video_id)),
+      insights,
+      thumbnails: thumbnails.filter((t) => selected.has(t.video_id)),
+      chats,
+    };
+  }
   return { competitor, posts, insights, thumbnails, chats };
 }
 
 export async function getCompetitors(): Promise<DbRows> {
   await ensureSchema();
-  return sql()`select * from ci_competitors order by updated_at desc limit 20`;
+  return sql()`select c.* from ci_competitors c where exists
+    (select 1 from ci_insights i where i.competitor_id = c.id) order by updated_at desc limit 20`;
 }
 
+export async function saveReport(
+  channel: YouTubeChannel,
+  videos: YouTubeVideo[],
+  analysis: StrategyInsight,
+) {
+  await ensureSchema();
+  return sql().begin(async (db) => {
+    const competitor = await upsertCompetitor(channel, db);
+    const posts = await upsertPosts(competitor.id, videos, db);
+    const insight = await storeInsight(
+      competitor.id,
+      channel.handle,
+      { ...analysis, video_ids: videos.map((v) => v.video_id) },
+      db,
+    );
+    return { competitor, posts, insight };
+  });
+}

@@ -72,3 +72,10 @@ create index if not exists idx_posts_competitor_published on ci_posts(competitor
 create index if not exists idx_insights_competitor_created on ci_insights(competitor_id, created_at desc);
 create index if not exists idx_thumbnail_competitor_created on ci_thumbnail_analyses(competitor_id, created_at desc);
 
+-- API routes connect as the table owner. Browser roles have no access.
+alter table ci_competitors enable row level security;
+alter table ci_posts enable row level security;
+alter table ci_insights enable row level security;
+alter table ci_thumbnail_analyses enable row level security;
+alter table ci_chat_messages enable row level security;
+

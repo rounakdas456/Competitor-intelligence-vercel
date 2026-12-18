@@ -1,5 +1,9 @@
 # Competitor Intelligence for Vercel
 
+The workspace opens the most recently updated saved channel. Use the handle field to scan another channel, or refresh the current report. Each newly saved brief records the videos used in its analysis. The thumbnail inspector runs on the selected image.
+
+Gemini 3.1 Flash-Lite handles reports, images and questions using the server-side `GEMINI_API_KEY`. Set `GEMINI_ANALYSIS_MODEL` to override the primary model. The optional `GEMINI_MODEL` supplies a backup for temporary provider failures. Add an OpenAI Platform `OPENAI_API_KEY` in Vercel and redeploy to use GPT-6.1 Terra for analyst questions. `OPENAI_MODEL` overrides its model ID. When only OpenAI is configured, it also analyzes reports and thumbnails. Each provider meters API requests against its API project. Keep keys in server environment variables.
+
 AI-powered competitor intelligence for YouTube channels. This rebuild is a single full-stack Next.js app designed for Vercel, with API routes for ingestion, Gemini analysis, Supabase storage, thumbnail analysis, and AI analyst chat.
 
 ## What It Does

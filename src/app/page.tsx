@@ -1,514 +1,666 @@
 "use client";
 
+import { useEffect, useRef, useState } from "react";
 import {
   Activity,
+  ArrowDownRight,
+  ArrowRight,
+  ArrowUpRight,
   BarChart3,
-  Bot,
-  BrainCircuit,
+  BookOpen,
+  Check,
+  ChevronRight,
+  CirclePlay,
   Eye,
-  Flame,
-  Gauge,
-  Image as ImageIcon,
-  Loader2,
-  MessageSquareText,
-  Play,
-  RefreshCcw,
+  Film,
+  Focus,
+  Layers3,
+  LoaderCircle,
+  MessageSquare,
+  Plus,
+  RefreshCw,
   Search,
+  Send,
   Sparkles,
   Target,
-  TrendingUp,
-  Users,
-  Video
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
-import type { ReactNode } from "react";
-import {
-  Area,
-  AreaChart,
-  Bar,
-  BarChart,
-  CartesianGrid,
-  Cell,
-  Pie,
-  PieChart,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis
-} from "recharts";
+import type {
+  StoredCompetitor,
+  StrategyInsight,
+  ThumbnailInsight,
+  YouTubeVideo,
+} from "@/lib/types";
 
-type ApiState = "idle" | "loading" | "ready" | "error";
-
-type Analysis = {
-  handle: string;
-  channel: any;
-  videos: any[];
-  insight: any;
-  insights?: any[];
-  thumbnails: any[];
-  chats?: any[];
-  kpis: {
-    total_views: number;
-    avg_engagement: number;
-    videos_analyzed: number;
-    ai_insights_generated: number;
-    thumbnails_analyzed: number;
-  };
-  storage?: { status: string; message?: string };
+type Video = Omit<YouTubeVideo, "views" | "engagement_rate"> & {
+  views: number | string;
+  engagement_rate: number | string;
 };
-
-const starterQuestions = [
-  "Why is this creator growing?",
-  "What content themes are working?",
-  "What changed recently?",
-  "What is their competitive advantage?"
-];
-
-function formatNumber(value: number | string | null | undefined) {
-  const num = Number(value || 0);
-  if (num >= 1_000_000_000) return `${(num / 1_000_000_000).toFixed(1)}B`;
-  if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(1)}M`;
-  if (num >= 1_000) return `${(num / 1_000).toFixed(1)}K`;
-  return `${Math.round(num * 100) / 100}`;
-}
-
-function getInsightPayload(insight: any) {
-  return insight?.full_analysis || insight || {};
-}
-
-async function readJson(response: Response) {
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.error || data.detail || "Request failed");
+type Insight = StrategyInsight & {
+  created_at: string;
+  full_analysis: StrategyInsight;
+};
+type Chat = { question: string; answer: string };
+type Report = {
+  channel: StoredCompetitor;
+  videos: Video[];
+  insight: Insight | null;
+  thumbnails: ThumbnailInsight[];
+  chats?: Chat[];
+};
+const tabs = [
+  { name: "Brief", icon: BookOpen },
+  { name: "Videos", icon: Film },
+  { name: "Thumbnails", icon: Focus },
+  { name: "Trends", icon: BarChart3 },
+  { name: "Analyst", icon: MessageSquare },
+] as const;
+type Tab = (typeof tabs)[number]["name"];
+const compact = (n: number | string) =>
+  new Intl.NumberFormat("en", {
+    notation: "compact",
+    maximumFractionDigits: 1,
+  }).format(Number(n));
+const date = (s: string) =>
+  new Date(s).toLocaleDateString("en", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
+const strings = (v: unknown) =>
+  Array.isArray(v) ? v.filter((s): s is string => typeof s === "string") : [];
+async function api<T>(url: string, body?: object): Promise<T> {
+  const r = await fetch(
+    "/api/" + url,
+    body
+      ? {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        }
+      : { cache: "no-store" },
+  );
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok)
+    throw new Error(
+      data.error || "The server could not complete the request. Please retry.",
+    );
   return data;
 }
+const saved = (handle: string) =>
+  api<Report>("insights/" + encodeURIComponent(handle));
 
-export default function Home() {
-  const [handle, setHandle] = useState("@MrBeast");
-  const [analysis, setAnalysis] = useState<Analysis | null>(null);
-  const [competitors, setCompetitors] = useState<any[]>([]);
-  const [health, setHealth] = useState<any>(null);
-  const [status, setStatus] = useState<ApiState>("idle");
-  const [activeTab, setActiveTab] = useState("strategy");
+export default function Workspace() {
+  const [channels, setChannels] = useState<StoredCompetitor[]>([]);
+  const [report, setReport] = useState<Report | null>(null);
+  const [handle, setHandle] = useState("");
+  const [tab, setTab] = useState<Tab>("Brief");
+  const [busy, setBusy] = useState("Opening workspace");
   const [error, setError] = useState("");
+  const [query, setQuery] = useState("");
+  const [sort, setSort] = useState("views");
+  const [metric, setMetric] = useState("Views");
+  const [videoId, setVideoId] = useState("");
   const [question, setQuestion] = useState("");
-  const [answer, setAnswer] = useState("");
-  const [chatLoading, setChatLoading] = useState(false);
-  const [thumbnailLoading, setThumbnailLoading] = useState(false);
-
-  async function refreshHealth() {
-    const data = await readJson(await fetch("/api/health", { cache: "no-store" }));
-    setHealth(data);
-  }
-
-  async function loadCompetitors() {
-    try {
-      const data = await readJson(await fetch("/api/competitors", { cache: "no-store" }));
-      setCompetitors(data.competitors || []);
-    } catch {
-      setCompetitors([]);
-    }
-  }
-
-  useEffect(() => {
-    refreshHealth().catch(() => undefined);
-    loadCompetitors();
-  }, []);
-
-  async function analyzeCompetitor(targetHandle = handle) {
-    setStatus("loading");
-    setError("");
-    setAnswer("");
-    try {
-      const data = await readJson(
-        await fetch("/api/analyze", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ handle: targetHandle, includeThumbnails: false, maxResults: 12 })
-        })
-      );
-      setAnalysis(data);
-      setHandle(data.handle);
-      setActiveTab("strategy");
-      setStatus("ready");
-      await Promise.all([refreshHealth(), loadCompetitors()]);
-    } catch (err) {
-      setStatus("error");
-      setError(err instanceof Error ? err.message : "Analysis failed");
-    }
-  }
-
-  async function loadStored(targetHandle: string) {
-    setStatus("loading");
-    setError("");
-    try {
-      const data = await readJson(
-        await fetch(`/api/insights/${encodeURIComponent(targetHandle.replace(/^@/, ""))}`, { cache: "no-store" })
-      );
-      setAnalysis(data);
-      setHandle(data.handle);
-      setStatus("ready");
-      setActiveTab("strategy");
-    } catch (err) {
-      setStatus("error");
-      setError(err instanceof Error ? err.message : "Unable to load competitor");
-    }
-  }
-
-  async function askAnalyst(nextQuestion = question) {
-    if (!analysis || !nextQuestion.trim()) return;
-    setChatLoading(true);
-    setAnswer("");
-    try {
-      const data = await readJson(
-        await fetch("/api/chat", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ handle: analysis.handle, question: nextQuestion })
-        })
-      );
-      setAnswer(data.answer);
-    } catch (err) {
-      setAnswer(err instanceof Error ? err.message : "AI analyst failed");
-    } finally {
-      setChatLoading(false);
-    }
-  }
-
-  async function runThumbnailAnalysis(refresh = false) {
-    if (!analysis) return;
-    setThumbnailLoading(true);
-    setError("");
-    try {
-      const data = await readJson(
-        await fetch("/api/thumbnails", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ handle: analysis.handle, limit: 4, refresh })
-        })
-      );
-      setAnalysis({
-        ...analysis,
-        thumbnails: data.thumbnails || [],
-        kpis: {
-          ...analysis.kpis,
-          thumbnails_analyzed: (data.thumbnails || []).length
-        }
-      });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Thumbnail analysis failed");
-    } finally {
-      setThumbnailLoading(false);
-    }
-  }
-
-  const insight = getInsightPayload(analysis?.insight);
-  const sortedVideos = useMemo(() => {
-    return [...(analysis?.videos || [])].sort(
-      (a, b) => new Date(a.published_at).getTime() - new Date(b.published_at).getTime()
+  const [database, setDatabase] = useState("Checking");
+  const [checking, setChecking] = useState(false);
+  const runLock = useRef(false);
+  const handleInput = useRef<HTMLInputElement>(null);
+  function show(data: Report) {
+    setReport(data);
+    setTab("Brief");
+    setQuestion("");
+    setQuery("");
+    setVideoId(
+      data.videos.slice().sort((a, b) => Number(b.views) - Number(a.views))[0]
+        ?.video_id || "",
     );
-  }, [analysis]);
-
-  const chartData = sortedVideos.map((video) => ({
-    title: String(video.title || "").slice(0, 28),
-    date: new Date(video.published_at).toLocaleDateString(undefined, { month: "short", day: "numeric" }),
-    views: Number(video.views || 0),
-    engagement: Number(video.engagement_rate || 0)
-  }));
-
-  const sentimentData = [
-    { name: "Positive", value: Number(insight.sentiment?.positive || 0.62), color: "#5ee4a7" },
-    { name: "Neutral", value: Number(insight.sentiment?.neutral || 0.3), color: "#8da2c0" },
-    { name: "Negative", value: Number(insight.sentiment?.negative || 0.08), color: "#ff7474" }
-  ];
-
+  }
+  async function refreshHealth() {
+    setChecking(true);
+    try {
+      const d = await api<{ database: string }>("health");
+      setDatabase(d.database === "ready" ? "Connected" : "Unavailable");
+    } catch {
+      setDatabase("Unavailable");
+    } finally {
+      setChecking(false);
+    }
+  }
+  useEffect(() => {
+    let active = true;
+    void refreshHealth();
+    (async () => {
+      const { competitors } = await api<{ competitors: StoredCompetitor[] }>(
+        "competitors",
+      );
+      if (!active) return;
+      setChannels(competitors);
+      if (competitors[0]) {
+        const r = await saved(competitors[0].handle);
+        if (active) show(r);
+      }
+    })()
+      .catch((e) => active && setError(e.message))
+      .finally(() => active && setBusy(""));
+    return () => {
+      active = false;
+    };
+  }, []);
+  async function run(label: string, job: () => Promise<void>) {
+    if (runLock.current || busy) return;
+    runLock.current = true;
+    setBusy(label);
+    setError("");
+    try {
+      await job();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Request failed.");
+    } finally {
+      runLock.current = false;
+      setBusy("");
+    }
+  }
+  function scan(value: string) {
+    if (!value.trim()) {
+      handleInput.current?.focus();
+      return;
+    }
+    void run("Analyzing channel", async () => {
+      const data = await api<Report>("analyze", { handle: value.trim() });
+      show(data);
+      setHandle("");
+      setChannels((list) => [
+        data.channel,
+        ...list.filter((c) => c.id !== data.channel.id),
+      ]);
+    });
+  }
+  const videos = report?.videos || [];
+  const ranked = [...videos].sort((a, b) => Number(b.views) - Number(a.views));
+  const chosen = videos.find((v) => v.video_id === videoId);
+  const thumb = report?.thumbnails.find((t) => t.video_id === videoId);
+  const insight = report?.insight?.full_analysis;
+  const visible = videos
+    .filter((v) => v.title.toLowerCase().includes(query.toLowerCase()))
+    .sort((a, b) =>
+      sort === "date"
+        ? Date.parse(b.published_at) - Date.parse(a.published_at)
+        : Number(b[sort as "views" | "engagement_rate"]) -
+          Number(a[sort as "views" | "engagement_rate"]),
+    );
+  const chronological = [...videos].sort(
+    (a, b) => Date.parse(a.published_at) - Date.parse(b.published_at),
+  );
+  const counts = new Map<string, number>();
+  chronological.forEach((v) => {
+    const d = new Date(v.published_at);
+    d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
+    const k = d.toISOString().slice(0, 10);
+    counts.set(k, (counts.get(k) || 0) + 1);
+  });
+  const chart =
+    metric === "Uploads / week"
+      ? Array.from(counts, ([label, value]) => ({ label, value }))
+      : chronological.map((v) => ({
+          label: v.title,
+          value: Number(metric === "Views" ? v.views : v.engagement_rate),
+        }));
+  const maximum = Math.max(...chart.map((i) => i.value), 1);
+  function ask(q: string) {
+    if (!report || !q.trim()) return;
+    void run("Reading report", async () => {
+      const { answer } = await api<{ answer: string }>("chat", {
+        handle: report.channel.handle,
+        question: q,
+      });
+      setReport({
+        ...report,
+        chats: [{ question: q, answer }, ...(report.chats || [])],
+      });
+      setQuestion("");
+    });
+  }
   return (
     <main className="shell">
-      <aside className="sidebar">
+      <aside>
         <div className="brand">
-          <div className="brandMark"><BrainCircuit size={22} /></div>
-          <div>
-            <strong>Competitor IQ</strong>
-            <span>AI YouTube strategist</span>
-          </div>
+          <Layers3 size={24} /> Competitor IQ
         </div>
-
-        <div className="searchBox">
-          <Search size={16} />
-          <input value={handle} onChange={(event) => setHandle(event.target.value)} placeholder="@MrBeast" />
-        </div>
-        <button className="primaryButton" onClick={() => analyzeCompetitor()} disabled={status === "loading"}>
-          {status === "loading" ? <Loader2 className="spin" size={16} /> : <Sparkles size={16} />}
-          Analyze competitor
-        </button>
-
-        <section className="sideSection">
-          <div className="sideTitle">Tracked competitors</div>
-          {competitors.length === 0 ? (
-            <p className="emptyText">Analyzed channels appear here after the first saved report.</p>
-          ) : (
-            competitors.map((competitor) => (
-              <button className="competitorButton" key={competitor.id} onClick={() => loadStored(competitor.handle)}>
-                {competitor.thumbnail_url ? <img src={competitor.thumbnail_url} alt="" /> : <Users size={18} />}
-                <span>{competitor.title || competitor.handle}</span>
-              </button>
-            ))
-          )}
-        </section>
-
-        <section className="sideSection">
-          <div className="sideTitle">System</div>
-          <div className="healthCard">
-            <span>Database</span>
-            <strong className={health?.database === "ready" ? "ok" : "warn"}>
-              {health?.database || "checking"}
-            </strong>
-          </div>
-          <button className="ghostButton" onClick={refreshHealth}>
-            <RefreshCcw size={15} />
-            Refresh status
+        <div className="sideTitle">Workspace</div>
+        <nav aria-label="Report views">
+          {tabs.map(({ name, icon: Icon }) => (
+            <button
+              key={name}
+              className={tab === name ? "active" : ""}
+              disabled={!report}
+              onClick={() => setTab(name)}
+            >
+              <Icon size={17} />
+              {name}
+            </button>
+          ))}
+        </nav>
+        <div className="sideTitle row">
+          Tracked channels{" "}
+          <button
+            className="add"
+            title="Add a channel"
+            aria-label="Add a channel"
+            onClick={() => handleInput.current?.focus()}
+          >
+            <Plus size={15} />
           </button>
-        </section>
+        </div>
+        <div className="watchlist">
+          {channels.map((c) => (
+            <button
+              disabled={!!busy}
+              className={report?.channel.id === c.id ? "selected" : ""}
+              key={c.id}
+              onClick={() =>
+                run("Opening report", async () => show(await saved(c.handle)))
+              }
+            >
+              {c.thumbnail_url && <img src={c.thumbnail_url} alt="" />}
+              {c.title || c.handle}
+            </button>
+          ))}
+        </div>
+        <button
+          className="connection"
+          disabled={checking}
+          onClick={refreshHealth}
+          title="Refresh database status"
+        >
+          <span className={database === "Connected" ? "dot green" : "dot"} />
+          Database · {checking ? "Checking" : database}
+          <RefreshCw size={13} />
+        </button>
       </aside>
-
-      <section className="workspace">
-        <header className="hero">
-          <div>
-            <p className="eyebrow">AI competitor analyst for businesses</p>
-            <h1>Strategic intelligence from rival YouTube channels</h1>
-            <p className="subcopy">
-              Fetch videos, analyze positioning, decode thumbnails, store findings in Supabase, and ask follow-up
-              strategy questions from one deployable Vercel app.
-            </p>
+      <section className="canvas">
+        <header>
+          <div className="crumb">
+            Workspace <ChevronRight size={14} />{" "}
+            <strong>Channel intelligence</strong>
           </div>
-          <div className="heroCard">
-            <Gauge size={22} />
-            <span>Storage</span>
-            <strong>{analysis?.storage?.status || health?.database || "ready"}</strong>
-          </div>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              scan(handle);
+            }}
+          >
+            <Search size={16} />
+            <input
+              ref={handleInput}
+              aria-label="YouTube channel handle"
+              value={handle}
+              onChange={(e) => setHandle(e.target.value)}
+              placeholder="YouTube @handle"
+              maxLength={100}
+              required
+            />
+            <button disabled={!!busy}>
+              Analyze <ArrowRight size={14} />
+            </button>
+          </form>
         </header>
-
-        {error && <div className="errorBanner">{error}</div>}
-
-        {!analysis ? (
-          <section className="welcomeGrid">
-            <div className="welcomePanel">
-              <Flame size={28} />
-              <h2>Run a competitor scan</h2>
-              <p>
-                Start with a YouTube handle. The app will fetch recent videos, calculate engagement, analyze strategy,
-                inspect thumbnails, and save the full report to Supabase.
-              </p>
-              <div className="quickHandles">
-                {["@MrBeast", "@mkbhd", "@veritasium", "@aliabdaal"].map((item) => (
-                  <button key={item} onClick={() => analyzeCompetitor(item)}>{item}</button>
-                ))}
-              </div>
-            </div>
-            <div className="signalPanel">
-              <div><Target /><span>Positioning strategy</span></div>
-              <div><Eye /><span>Thumbnail psychology</span></div>
-              <div><TrendingUp /><span>Virality mechanics</span></div>
-              <div><MessageSquareText /><span>Ask AI Analyst</span></div>
-            </div>
+        {busy && (
+          <div role="status" className="notice">
+            <LoaderCircle size={15} className="spin" />
+            {busy}…
+          </div>
+        )}
+        {error && (
+          <p className="error" role="alert">
+            {error}
+          </p>
+        )}
+        {!report ? (
+          <section className="empty">
+            <Focus size={36} />
+            <h1>Channel intelligence</h1>
+            <p>
+              {busy
+                ? "Opening your saved research…"
+                : "Enter a YouTube handle above to create a report."}
+            </p>
           </section>
         ) : (
           <>
-            <section className="summaryHeader">
-              <div className="channelIdentity">
-                {analysis.channel?.thumbnail_url && <img src={analysis.channel.thumbnail_url} alt="" />}
-                <div>
-                  <h2>{analysis.channel?.title || analysis.handle}</h2>
-                  <span>{analysis.handle}</span>
+            <div className="heading">
+              <div>
+                <div className="overline">Channel dossier</div>
+                <h1>{report.channel.title || report.channel.handle}</h1>
+                <div className="meta">
+                  {report.channel.handle} <span>·</span>{" "}
+                  {report.insight &&
+                    "Report from " + date(report.insight.created_at)}
                 </div>
               </div>
-              <div className="tabs">
-                {[
-                  ["strategy", "Strategy", BrainCircuit],
-                  ["videos", "Videos", Video],
-                  ["thumbnails", "Thumbnails", ImageIcon],
-                  ["trends", "Trends", BarChart3],
-                  ["analyst", "Analyst", Bot]
-                ].map(([key, label, Icon]: any) => (
-                  <button className={activeTab === key ? "active" : ""} key={key} onClick={() => setActiveTab(key)}>
-                    <Icon size={16} />
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </section>
-
-            <section className="kpiGrid">
-              <Kpi icon={<Play />} label="Total views" value={formatNumber(analysis.kpis.total_views)} />
-              <Kpi icon={<Activity />} label="Avg engagement" value={`${analysis.kpis.avg_engagement}%`} />
-              <Kpi icon={<Video />} label="Videos analyzed" value={analysis.kpis.videos_analyzed} />
-              <Kpi icon={<ImageIcon />} label="Thumbnails decoded" value={analysis.kpis.thumbnails_analyzed} />
-            </section>
-
-            {activeTab === "strategy" && (
-              <section className="contentGrid">
-                <article className="panel wide">
-                  <p className="panelLabel">Strategy summary</p>
-                  <h3>{analysis.insight?.content_theme}</h3>
-                  <p>{analysis.insight?.strategy_summary}</p>
-                  <div className="insightRows">
-                    <InsightRow label="Virality reason" value={analysis.insight?.virality_reason} />
-                    <InsightRow label="Audience type" value={analysis.insight?.audience_type} />
-                    <InsightRow label="Emotional hook" value={analysis.insight?.emotional_hook} />
-                    <InsightRow label="Positioning" value={insight.positioning_strategy} />
+              <button
+                className="outline"
+                disabled={!!busy}
+                onClick={() => scan(report.channel.handle)}
+              >
+                <RefreshCw size={15} />
+                Refresh report
+              </button>
+            </div>
+            <div className="stats">
+              {[
+                [
+                  Eye,
+                  "Views across uploads",
+                  compact(videos.reduce((s, v) => s + Number(v.views), 0)),
+                ],
+                [
+                  Activity,
+                  "Average engagement",
+                  (
+                    videos.reduce((s, v) => s + Number(v.engagement_rate), 0) /
+                    (videos.length || 1)
+                  ).toFixed(2) + "%",
+                ],
+                [CirclePlay, "Videos in report", videos.length],
+                [Focus, "Thumbnails analyzed", report.thumbnails.length],
+              ].map(([I, label, value]) => {
+                const Icon = I as typeof Eye;
+                return (
+                  <div key={String(label)}>
+                    <label>
+                      <Icon size={15} />
+                      {String(label)}
+                    </label>
+                    <b>{String(value)}</b>
                   </div>
-                </article>
-                <article className="panel">
-                  <p className="panelLabel">Strategic signals</p>
-                  <div className="pillStack">
-                    {(insight.strategic_insights || []).map((item: string) => <span key={item}>{item}</span>)}
-                  </div>
-                  <p className="panelLabel withGap">Recommended response</p>
-                  <ul className="actionList">
-                    {(insight.recommended_response || []).map((item: string) => <li key={item}>{item}</li>)}
-                  </ul>
-                </article>
-              </section>
-            )}
-
-            {activeTab === "videos" && (
-              <section className="videoGrid">
-                {analysis.videos.map((video) => (
-                  <article className="videoCard" key={video.video_id}>
-                    {video.thumbnail_url && <img src={video.thumbnail_url} alt="" />}
-                    <div>
-                      <h3>{video.title}</h3>
-                      <p>{formatNumber(video.views)} views | {formatNumber(video.likes)} likes | {Number(video.engagement_rate).toFixed(2)}% engagement</p>
-                      <a href={video.video_url} target="_blank" rel="noreferrer">Open on YouTube</a>
+                );
+              })}
+            </div>
+            <div className="sectionHead">
+              <h2>
+                {
+                  {
+                    Brief: "Strategy brief",
+                    Videos: "Video library",
+                    Thumbnails: "Thumbnail inspector",
+                    Trends: "Performance trends",
+                    Analyst: "Ask the analyst",
+                  }[tab]
+                }
+              </h2>
+              {tab === "Brief" && (
+                <span className="stamp">
+                  <Check size={13} />
+                  Saved report
+                </span>
+              )}
+            </div>
+            {tab === "Brief" && (
+              <>
+                <div className="briefGrid">
+                  <article className="reading">
+                    <div className="overline">
+                      <Sparkles size={14} /> Analyst summary
+                    </div>
+                    <h3>{insight?.content_theme || "No summary available"}</h3>
+                    <p>{insight?.strategy_summary}</p>
+                    <div className="takeaway">
+                      <Target size={18} />
+                      <div>
+                        <b>Competitive response</b>
+                        <ul>
+                          {strings(insight?.recommended_response).map((x) => (
+                            <li key={x}>{x}</li>
+                          ))}
+                        </ul>
+                      </div>
                     </div>
                   </article>
-                ))}
-              </section>
-            )}
-
-            {activeTab === "thumbnails" && (
-              <section className="thumbnailGrid">
-                <div className="thumbnailActions">
-                  <div>
-                    <p className="panelLabel">Thumbnail Analyzer</p>
-                    <h3>Decode the visual hooks behind the top-performing videos.</h3>
-                  </div>
-                  <button className="primaryButton compact" onClick={() => runThumbnailAnalysis(true)} disabled={thumbnailLoading}>
-                    {thumbnailLoading ? <Loader2 className="spin" size={16} /> : <ImageIcon size={16} />}
-                    Analyze thumbnails
-                  </button>
-                </div>
-                {analysis.thumbnails.length === 0 ? (
-                  <div className="panel wide">No thumbnail analysis has been saved yet. Click Analyze thumbnails to inspect the top videos with Gemini 2.5 vision.</div>
-                ) : (
-                  analysis.thumbnails.map((item) => {
-                    const video = analysis.videos.find((entry) => entry.video_id === item.video_id);
-                    return (
-                      <article className="thumbnailCard" key={item.video_id}>
-                        {video?.thumbnail_url && <img src={video.thumbnail_url} alt="" />}
-                        <div>
-                          <h3>{video?.title || item.video_id}</h3>
-                          <InsightRow label="Visual hook" value={item.visual_hook} />
-                          <InsightRow label="Strategy" value={item.thumbnail_strategy} />
-                          <InsightRow label="Emotion" value={item.emotion_signal} />
-                          <InsightRow label="Test next" value={item.improvement_idea} />
+                  <section className="topVideo">
+                    {ranked[0] && (
+                      <>
+                        <a
+                          href={ranked[0].video_url}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          <img
+                            src={ranked[0].thumbnail_url || undefined}
+                            alt={ranked[0].title}
+                          />
+                        </a>
+                        <div className="overline">
+                          Most viewed in this report
                         </div>
-                      </article>
-                    );
-                  })
-                )}
-              </section>
+                        <h3>{ranked[0].title}</h3>
+                        <span className="meta">
+                          {compact(ranked[0].views)} views
+                        </span>
+                        <button
+                          className="textbtn"
+                          onClick={() => {
+                            setVideoId(ranked[0].video_id);
+                            setTab("Thumbnails");
+                          }}
+                        >
+                          Inspect thumbnail <ArrowRight size={14} />
+                        </button>
+                      </>
+                    )}
+                  </section>
+                </div>
+                <h2>Strategic signals</h2>
+                {[
+                  ["Performance drivers", insight?.virality_reason],
+                  ["Audience & motivation", insight?.audience_type],
+                  ["Emotional hook", insight?.emotional_hook],
+                  ["Positioning", insight?.positioning_strategy],
+                  ["Upload cadence", insight?.upload_consistency],
+                ]
+                  .filter((x) => x[1])
+                  .map(([k, v], i) => (
+                    <details key={k} open={i === 0}>
+                      <summary>
+                        {k}
+                        <ArrowDownRight size={15} />
+                      </summary>
+                      <p>{v}</p>
+                    </details>
+                  ))}
+              </>
             )}
-
-            {activeTab === "trends" && (
-              <section className="chartGrid">
-                <ChartPanel title="Views over time">
-                  <ResponsiveContainer width="100%" height={280}>
-                    <AreaChart data={chartData}>
-                      <CartesianGrid stroke="#1e2a3e" />
-                      <XAxis dataKey="date" stroke="#8493aa" />
-                      <YAxis stroke="#8493aa" tickFormatter={formatNumber} />
-                      <Tooltip contentStyle={{ background: "#111827", border: "1px solid #26344d" }} />
-                      <Area type="monotone" dataKey="views" stroke="#6ee7b7" fill="#6ee7b733" />
-                    </AreaChart>
-                  </ResponsiveContainer>
-                </ChartPanel>
-                <ChartPanel title="Engagement by upload">
-                  <ResponsiveContainer width="100%" height={280}>
-                    <BarChart data={chartData}>
-                      <CartesianGrid stroke="#1e2a3e" />
-                      <XAxis dataKey="date" stroke="#8493aa" />
-                      <YAxis stroke="#8493aa" />
-                      <Tooltip contentStyle={{ background: "#111827", border: "1px solid #26344d" }} />
-                      <Bar dataKey="engagement" fill="#93c5fd" radius={[6, 6, 0, 0]} />
-                    </BarChart>
-                  </ResponsiveContainer>
-                </ChartPanel>
-                <ChartPanel title="Audience sentiment">
-                  <ResponsiveContainer width="100%" height={280}>
-                    <PieChart>
-                      <Pie data={sentimentData} dataKey="value" nameKey="name" innerRadius={70} outerRadius={105}>
-                        {sentimentData.map((entry) => <Cell key={entry.name} fill={entry.color} />)}
-                      </Pie>
-                      <Tooltip contentStyle={{ background: "#111827", border: "1px solid #26344d" }} />
-                    </PieChart>
-                  </ResponsiveContainer>
-                </ChartPanel>
-              </section>
+            {tab === "Videos" && (
+              <>
+                <div className="toolbar">
+                  <input
+                    aria-label="Filter videos"
+                    placeholder="Filter by title"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                  />
+                  <select
+                    aria-label="Sort videos"
+                    value={sort}
+                    onChange={(e) => setSort(e.target.value)}
+                  >
+                    <option value="views">Most viewed</option>
+                    <option value="date">Newest first</option>
+                    <option value="engagement_rate">Highest engagement</option>
+                  </select>
+                </div>
+                {visible.map((v) => (
+                  <a
+                    className="videoRow"
+                    href={v.video_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    key={v.video_id}
+                  >
+                    <img src={v.thumbnail_url || undefined} alt="" />
+                    <div>
+                      <strong>{v.title}</strong>
+                      <small>{date(v.published_at)}</small>
+                    </div>
+                    <span>
+                      {compact(v.views)} views
+                      <br />
+                      {Number(v.engagement_rate).toFixed(2)}%
+                    </span>
+                    <ArrowUpRight size={16} />
+                  </a>
+                ))}
+                {!visible.length && <p>No videos match this title.</p>}
+              </>
             )}
-
-            {activeTab === "analyst" && (
-              <section className="analystPanel">
-                <div>
-                  <p className="panelLabel">Ask AI Analyst</p>
-                  <h3>Ask a strategic follow-up using the saved competitor context.</h3>
-                  <div className="starterQuestions">
-                    {starterQuestions.map((item) => (
-                      <button key={item} onClick={() => { setQuestion(item); askAnalyst(item); }}>{item}</button>
-                    ))}
+            {tab === "Thumbnails" && chosen && (
+              <>
+                <select
+                  aria-label="Select thumbnail"
+                  value={videoId}
+                  onChange={(e) => setVideoId(e.target.value)}
+                >
+                  {ranked.map((v) => (
+                    <option key={v.video_id} value={v.video_id}>
+                      {v.title}
+                    </option>
+                  ))}
+                </select>
+                <div className="inspect">
+                  <div>
+                    <img
+                      src={chosen.thumbnail_url || undefined}
+                      alt={chosen.title}
+                    />
+                    <h3>{chosen.title}</h3>
+                    <button
+                      className="action"
+                      disabled={!!busy}
+                      onClick={() =>
+                        run("Inspecting thumbnail", async () => {
+                          const d = await api<{
+                            thumbnails: ThumbnailInsight[];
+                          }>("thumbnails", {
+                            handle: report.channel.handle,
+                            videoId,
+                            limit: 1,
+                            refresh: true,
+                          });
+                          setReport({ ...report, thumbnails: d.thumbnails });
+                        })
+                      }
+                    >
+                      <Focus size={16} />
+                      {thumb ? "Refresh inspection" : "Inspect image"}
+                    </button>
                   </div>
-                  <textarea value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="What is their competitive advantage?" />
-                  <button className="primaryButton compact" onClick={() => askAnalyst()} disabled={chatLoading}>
-                    {chatLoading ? <Loader2 className="spin" size={16} /> : <Bot size={16} />}
+                  <div>
+                    {thumb ? (
+                      [
+                        ["Visual hook", thumb.visual_hook],
+                        ["Packaging", thumb.thumbnail_strategy],
+                        ["Text overlay", thumb.text_overlay],
+                        ["Emotional cue", thumb.emotion_signal],
+                        ["Test next", thumb.improvement_idea],
+                      ].map(([k, v]) => (
+                        <section key={k}>
+                          <h4>{k}</h4>
+                          <p>{v}</p>
+                        </section>
+                      ))
+                    ) : (
+                      <p>
+                        Inspect this image to see its visual hook and a
+                        suggested thumbnail test.
+                      </p>
+                    )}
+                  </div>
+                </div>
+              </>
+            )}
+            {tab === "Trends" && (
+              <>
+                <div className="toolbar">
+                  <select
+                    aria-label="Trend metric"
+                    value={metric}
+                    onChange={(e) => setMetric(e.target.value)}
+                  >
+                    {["Views", "Engagement (%)", "Uploads / week"].map((x) => (
+                      <option key={x}>{x}</option>
+                    ))}
+                  </select>
+                  <span className="meta">
+                    {metric === "Uploads / week"
+                      ? "Week beginning Monday"
+                      : "By upload, oldest first"}
+                  </span>
+                </div>
+                <div className="bars">
+                  {chart.map((c, i) => (
+                    <div key={i}>
+                      <span>{c.label}</span>
+                      <div>
+                        <i style={{ width: (100 * c.value) / maximum + "%" }} />
+                      </div>
+                      <b>
+                        {compact(c.value)}
+                        {metric.startsWith("Engagement") ? "%" : ""}
+                      </b>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+            {tab === "Analyst" && (
+              <>
+                <form
+                  className="ask"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    ask(question);
+                  }}
+                >
+                  <label htmlFor="question">
+                    Question about {report.channel.title}
+                  </label>
+                  <textarea
+                    id="question"
+                    maxLength={1200}
+                    value={question}
+                    onChange={(e) => setQuestion(e.target.value)}
+                    placeholder="Which format should we test next?"
+                  />
+                  <button
+                    className="action"
+                    disabled={!!busy || !question.trim()}
+                  >
+                    <Send size={15} />
                     Ask analyst
                   </button>
-                </div>
-                <div className="answerBox">
-                  {chatLoading ? "Reading stored context..." : answer || "The analyst response will appear here."}
-                </div>
-              </section>
+                </form>
+                {!report.chats?.length && (
+                  <button
+                    className="textbtn"
+                    disabled={!!busy}
+                    onClick={() =>
+                      ask("Which content format should we test and why?")
+                    }
+                  >
+                    Which content format should we test?{" "}
+                    <ArrowRight size={14} />
+                  </button>
+                )}
+                {report.chats?.map((c, i) => (
+                  <article className="exchange" key={i}>
+                    <h3>{c.question}</h3>
+                    <p>{c.answer}</p>
+                  </article>
+                ))}
+              </>
             )}
           </>
         )}
       </section>
     </main>
-  );
-}
-
-function Kpi({ icon, label, value }: { icon: ReactNode; label: string; value: string | number }) {
-  return (
-    <article className="kpiCard">
-      <div>{icon}</div>
-      <span>{label}</span>
-      <strong>{value}</strong>
-    </article>
-  );
-}
-
-function InsightRow({ label, value }: { label: string; value?: string }) {
-  if (!value) return null;
-  return (
-    <div className="insightRow">
-      <span>{label}</span>
-      <p>{value}</p>
-    </div>
-  );
-}
-
-function ChartPanel({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <article className="panel chartPanel">
-      <p className="panelLabel">{title}</p>
-      {children}
-    </article>
   );
 }

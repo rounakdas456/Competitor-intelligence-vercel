@@ -11,20 +11,30 @@ export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
     const handle = normalizeHandle(body.handle || "");
-    const limit = Number(body.limit || 4);
+    const limit = Math.max(1, Math.min(4, parseInt(body.limit, 10) || 1));
     const bundle = await getAnalysisBundle(handle);
 
     if (!bundle) {
-      return NextResponse.json({ error: "Analyze this competitor before analyzing thumbnails" }, { status: 404 });
+      return NextResponse.json(
+        { error: "Analyze this competitor before analyzing thumbnails" },
+        { status: 404 },
+      );
     }
 
-    const existingIds = new Set((bundle.thumbnails || []).map((item: any) => item.video_id));
+    const existingIds = new Set(
+      (bundle.thumbnails || []).map((item: any) => item.video_id),
+    );
     const candidates = [...bundle.posts]
-      .filter((video: any) => video.thumbnail_url && (!existingIds.has(video.video_id) || body.refresh === true))
+      .filter((video) => !body.videoId || video.video_id === body.videoId)
+      .filter(
+        (video: any) =>
+          video.thumbnail_url &&
+          (!existingIds.has(video.video_id) || body.refresh === true),
+      )
       .sort((a: any, b: any) => Number(b.views || 0) - Number(a.views || 0))
       .slice(0, limit);
 
-    const rows = [];
+    const rows: typeof bundle.thumbnails = [];
     for (const video of candidates) {
       const thumbnail = await analyzeThumbnail({
         video_id: video.video_id,
@@ -36,18 +46,28 @@ export async function POST(request: NextRequest) {
         likes: Number(video.likes || 0),
         comments: Number(video.comments || 0),
         engagement_rate: Number(video.engagement_rate || 0),
-        published_at: video.published_at
+        published_at: video.published_at,
       });
-      rows.push(await storeThumbnailAnalysis(bundle.competitor.id, video.id, thumbnail));
+      rows.push(
+        await storeThumbnailAnalysis(bundle.competitor.id, video.id, thumbnail),
+      );
     }
 
     const updated = await getAnalysisBundle(handle);
-    return NextResponse.json({ thumbnails: updated?.thumbnails || rows });
+    const results = [
+      ...rows,
+      ...(updated?.thumbnails || []).filter(
+        (t) => !rows.some((r) => r.video_id === t.video_id),
+      ),
+    ];
+    return NextResponse.json({ thumbnails: results });
   } catch (error) {
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Thumbnail analysis failed" },
-      { status: 500 }
+      {
+        error:
+          error instanceof Error ? error.message : "Thumbnail analysis failed",
+      },
+      { status: 500 },
     );
   }
 }
-

@@ -12,21 +12,34 @@ export async function POST(request: NextRequest) {
     const body = await request.json();
     const handle = normalizeHandle(body.handle || "");
     const question = String(body.question || "").trim();
-    if (!question) {
-      return NextResponse.json({ error: "Question is required" }, { status: 400 });
+    if (!question || question.length > 1200) {
+      return NextResponse.json(
+        { error: "Enter a question of 1 to 1,200 characters." },
+        { status: 400 },
+      );
     }
 
     const bundle = await getAnalysisBundle(handle);
     if (!bundle) {
-      return NextResponse.json({ error: "Analyze this competitor before asking the AI analyst" }, { status: 404 });
+      return NextResponse.json(
+        { error: "Analyze this competitor before asking the AI analyst" },
+        { status: 404 },
+      );
     }
 
     const answer = await answerStrategicQuestion({
       question,
       competitor: bundle.competitor,
-      videos: bundle.posts,
-      insights: bundle.insights,
-      thumbnails: bundle.thumbnails
+      videos: bundle.posts
+        .slice(0, 16)
+        .map(({ title, views, published_at, engagement_rate }) => ({
+          title,
+          views,
+          published_at,
+          engagement_rate,
+        })),
+      insights: bundle.insights.slice(0, 2).map((i) => i.full_analysis),
+      thumbnails: bundle.thumbnails.slice(0, 4).map((t) => t.full_analysis),
     });
 
     await storeChat(handle, bundle.competitor.id, question, answer);
@@ -34,8 +47,7 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     return NextResponse.json(
       { error: error instanceof Error ? error.message : "AI analyst failed" },
-      { status: 500 }
+      { status: 500 },
     );
   }
 }
-
