@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { apiError } from "@/lib/api-error";
 import { analyzeThumbnail } from "@/lib/gemini";
 import { getAnalysisBundle, storeThumbnailAnalysis } from "@/lib/db";
 import { normalizeHandle } from "@/lib/metrics";
@@ -62,12 +63,6 @@ export async function POST(request: NextRequest) {
     ];
     return NextResponse.json({ thumbnails: results });
   } catch (error) {
-    return NextResponse.json(
-      {
-        error:
-          error instanceof Error ? error.message : "Thumbnail analysis failed",
-      },
-      { status: 500 },
-    );
+    return apiError(error, "This thumbnail could not be analyzed.");
   }
 }

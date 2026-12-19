@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { apiError } from "@/lib/api-error";
 import { getAnalysisBundle } from "@/lib/db";
 import { calculateKpis, normalizeHandle } from "@/lib/metrics";
 
@@ -32,9 +33,6 @@ export async function GET(_request: Request, context: { params: Promise<{ handle
       storage: { status: "saved" }
     });
   } catch (error) {
-    return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Unable to load insights" },
-      { status: 500 }
-    );
+    return apiError(error, "This report could not be loaded.");
   }
 }

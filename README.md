@@ -42,7 +42,7 @@ flowchart LR
 Create `.env.local` locally and add the same variables in Vercel.
 
 ```env
-DATABASE_URL=postgresql://postgres.PROJECT_REF:YOUR_PASSWORD@aws-1-ap-northeast-1.pooler.supabase.com:5432/postgres
+DATABASE_URL=postgresql://postgres.PROJECT_REF:YOUR_PASSWORD@aws-1-ap-northeast-1.pooler.supabase.com:6543/postgres
 YOUTUBE_API_KEY=your_youtube_data_api_v3_key
 GEMINI_API_KEY=your_gemini_api_key
 GEMINI_ANALYSIS_MODEL=gemini-3.1-flash-lite
@@ -52,7 +52,7 @@ OPENAI_MODEL=gpt-6.1-terra
 DEFAULT_VIDEO_LIMIT=12
 ```
 
-For Vercel serverless functions, Supabase recommends a pooler connection string. Transaction pooler is ideal for serverless; session pooler also works if your project only exposes that. This app uses `postgres.js` with prepared statements disabled for pooler compatibility.
+Copy the **Transaction pooler** URI from your Supabase project's **Connect** panel. Use your project's own host and region. The server automatically uses port 6543 for older Supabase shared pooler URLs on port 5432. It limits each instance to one client and disables prepared statements and pipelining. Direct database and non-Supabase URLs keep their original port.
 
 ## Local Run
 

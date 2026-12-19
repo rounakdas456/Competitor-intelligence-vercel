@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { apiError } from "@/lib/api-error";
 import { getCompetitors } from "@/lib/db";
 
 export const runtime = "nodejs";
@@ -9,10 +10,7 @@ export async function GET() {
     const competitors = await getCompetitors();
     return NextResponse.json({ competitors });
   } catch (error) {
-    return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Unable to load competitors" },
-      { status: 500 }
-    );
+    return apiError(error, "Saved channels are temporarily unavailable.");
   }
 }
 

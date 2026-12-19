@@ -1,26 +1,25 @@
 import { NextResponse } from "next/server";
-import { ensureSchema, sql } from "@/lib/db";
+import { checkDatabase } from "@/lib/db";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET() {
   try {
-    await ensureSchema();
-    const [row] = await sql()`select 1 as ok`;
+    const ready = await checkDatabase();
     return NextResponse.json({
       status: "online",
-      database: row?.ok === 1 ? "ready" : "unknown",
+      database: ready ? "ready" : "unknown",
       product: "AI Competitor Intelligence",
       runtime: "vercel-nextjs"
     });
-  } catch (error) {
+  } catch {
     return NextResponse.json(
       {
         status: "online",
         database: "degraded",
         product: "AI Competitor Intelligence",
-        detail: error instanceof Error ? error.message : "Database check failed"
+        detail: "Database check failed. Please retry shortly."
       },
       { status: 200 }
     );

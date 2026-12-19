@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { apiError } from "@/lib/api-error";
 import { answerStrategicQuestion } from "@/lib/gemini";
 import { getAnalysisBundle, storeChat } from "@/lib/db";
 import { normalizeHandle } from "@/lib/metrics";
@@ -45,9 +46,6 @@ export async function POST(request: NextRequest) {
     await storeChat(handle, bundle.competitor.id, question, answer);
     return NextResponse.json({ answer });
   } catch (error) {
-    return NextResponse.json(
-      { error: error instanceof Error ? error.message : "AI analyst failed" },
-      { status: 500 },
-    );
+    return apiError(error, "The analyst could not answer this question.");
   }
 }

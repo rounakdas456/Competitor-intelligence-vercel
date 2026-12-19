@@ -42,33 +42,46 @@ function toJsonValue(value: unknown): JsonValue {
   return null;
 }
 
-export function sql() {
+function sql() {
   const databaseUrl = process.env.DATABASE_URL;
   if (!databaseUrl) {
     throw new Error("DATABASE_URL is not configured");
   }
 
   if (!client) {
-    client = postgres(databaseUrl, {
-      max: 3,
-      idle_timeout: 10,
-      connect_timeout: 20,
+    const url = new URL(databaseUrl);
+    // Legacy Supavisor URLs reserve a session per client. Let serverless
+    // instances share backend connections without changing non-Supabase URLs.
+    if (
+      url.hostname.endsWith(".pooler.supabase.com") &&
+      (!url.port || url.port === "5432")
+    ) {
+      url.port = "6543";
+    }
+    const options = {
+      max: 1,
+      idle_timeout: 5,
+      connect_timeout: 8,
       prepare: false,
-    });
+    };
+    client = postgres(url.toString(), options);
   }
   return client;
 }
 
 export function ensureSchema() {
-  schemaSetup ??= initializeSchema().catch((error) => {
-    schemaSetup = undefined;
-    throw error;
-  });
+  schemaSetup ??= sql()
+    .begin(initializeSchema)
+    .catch((error) => {
+      schemaSetup = undefined;
+      throw error;
+    });
   return schemaSetup;
 }
 
-async function initializeSchema() {
-  const db = sql();
+// The transaction pooler does not support pipelining. Reserve the client
+// for each operation and await its statements in order, including reads.
+async function initializeSchema(db: postgres.TransactionSql<any>) {
   // Avoid taking DDL locks on every serverless cold start.
   const [schema] = await db`
     select count(*) = 5 as ready from pg_catalog.pg_tables
@@ -163,6 +176,14 @@ async function initializeSchema() {
   await db`alter table ci_chat_messages enable row level security`;
 }
 
+export async function checkDatabase() {
+  await ensureSchema();
+  return sql().begin(async (db) => {
+    const [row] = await db`select 1 as ok`;
+    return row?.ok === 1;
+  });
+}
+
 async function upsertCompetitor(
   channel: YouTubeChannel,
   db: postgres.TransactionSql<any>,
@@ -247,7 +268,8 @@ export async function storeThumbnailAnalysis(
 ): Promise<DbRow> {
   await ensureSchema();
   const fullAnalysis = toJsonValue(analysis);
-  const [row] = await sql()`
+  return sql().begin(async (db) => {
+    const [row] = await db`
     insert into ci_thumbnail_analyses (
       competitor_id, post_id, video_id, visual_hook, thumbnail_strategy,
       text_overlay, emotion_signal, improvement_idea, confidence_score, full_analysis, updated_at
@@ -269,7 +291,8 @@ export async function storeThumbnailAnalysis(
       updated_at = now()
     returning *
   `;
-  return row;
+    return row;
+  });
 }
 
 export async function storeChat(
@@ -279,21 +302,14 @@ export async function storeChat(
   answer: string,
 ): Promise<DbRow> {
   await ensureSchema();
-  const [row] = await sql()`
+  return sql().begin(async (db) => {
+    const [row] = await db`
     insert into ci_chat_messages (handle, competitor_id, question, answer)
     values (${handle}, ${competitorId}, ${question}, ${answer})
     returning *
   `;
-  return row;
-}
-
-export async function getCompetitorByHandle(
-  handle: string,
-): Promise<DbRow | null> {
-  await ensureSchema();
-  const [row] =
-    await sql()`select * from ci_competitors where lower(handle) = lower(${handle}) limit 1`;
-  return row || null;
+    return row;
+  });
 }
 
 export async function getAnalysisBundle(handle: string): Promise<{
@@ -304,29 +320,39 @@ export async function getAnalysisBundle(handle: string): Promise<{
   chats: DbRows;
 } | null> {
   await ensureSchema();
-  const competitor = await getCompetitorByHandle(handle);
-  if (!competitor) return null;
+  return sql().begin(
+    "isolation level repeatable read read only",
+    async (db) => {
+      const [competitor] =
+        await db`select * from ci_competitors where lower(handle) = lower(${handle}) limit 1`;
+      if (!competitor) return null;
 
-  const db = sql();
-  const insights =
-    await db`select * from ci_insights where competitor_id = ${competitor.id} order by created_at desc limit 10`;
-  const ids = insights[0]?.full_analysis?.video_ids;
-  // Apply the report's video filter before limits, even after many rescans.
-  const filter =
-    Array.isArray(ids) && ids.length ? db`and video_id in ${db(ids)}` : db``;
-  const [posts, thumbnails, chats] = await Promise.all([
-    db`select * from ci_posts where competitor_id = ${competitor.id} ${filter} order by published_at desc limit 30`,
-    db`select * from ci_thumbnail_analyses where competitor_id = ${competitor.id} ${filter} order by updated_at desc limit 30`,
-    sql()`select * from ci_chat_messages where competitor_id = ${competitor.id} order by created_at desc limit 6`,
-  ]);
+      const insights =
+        await db`select * from ci_insights where competitor_id = ${competitor.id} order by created_at desc limit 10`;
+      const ids = insights[0]?.full_analysis?.video_ids;
+      // Apply the report's video filter before limits, even after many rescans.
+      const filter =
+        Array.isArray(ids) && ids.length
+          ? db`and video_id in ${db(ids)}`
+          : db``;
+      const posts =
+        await db`select * from ci_posts where competitor_id = ${competitor.id} ${filter} order by published_at desc limit 30`;
+      const thumbnails =
+        await db`select * from ci_thumbnail_analyses where competitor_id = ${competitor.id} ${filter} order by updated_at desc limit 30`;
+      const chats =
+        await db`select * from ci_chat_messages where competitor_id = ${competitor.id} order by created_at desc limit 6`;
 
-  return { competitor, posts, insights, thumbnails, chats };
+      return { competitor, posts, insights, thumbnails, chats };
+    },
+  );
 }
 
 export async function getCompetitors(): Promise<DbRows> {
   await ensureSchema();
-  return sql()`select c.* from ci_competitors c where exists
-    (select 1 from ci_insights i where i.competitor_id = c.id) order by updated_at desc limit 20`;
+  return sql().begin(
+    async (db) => db`select c.* from ci_competitors c where exists
+    (select 1 from ci_insights i where i.competitor_id = c.id) order by updated_at desc limit 20`,
+  );
 }
 
 export async function saveReport(
