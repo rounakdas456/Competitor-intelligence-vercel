@@ -9,15 +9,10 @@ import type {
 type DbRow = Record<string, any>;
 type DbRows = DbRow[];
 type JsonValue =
-  | string
-  | number
-  | boolean
-  | null
-  | JsonValue[]
-  | { [key: string]: JsonValue };
+  string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
 
 let client: postgres.Sql<any> | null = null;
-let schemaReady = false;
+let schemaSetup: Promise<void> | undefined;
 
 function toJsonValue(value: unknown): JsonValue {
   if (
@@ -64,9 +59,24 @@ export function sql() {
   return client;
 }
 
-export async function ensureSchema() {
-  if (schemaReady) return;
+export function ensureSchema() {
+  schemaSetup ??= initializeSchema().catch((error) => {
+    schemaSetup = undefined;
+    throw error;
+  });
+  return schemaSetup;
+}
+
+async function initializeSchema() {
   const db = sql();
+  // Avoid taking DDL locks on every serverless cold start.
+  const [schema] = await db`
+    select count(*) = 5 as ready from pg_catalog.pg_tables
+    where schemaname = current_schema() and rowsecurity
+      and tablename in ('ci_competitors', 'ci_posts', 'ci_insights',
+                        'ci_thumbnail_analyses', 'ci_chat_messages')
+  `;
+  if (schema.ready) return;
 
   await db`create extension if not exists pgcrypto`;
   await db`
@@ -151,7 +161,6 @@ export async function ensureSchema() {
   await db`alter table ci_insights enable row level security`;
   await db`alter table ci_thumbnail_analyses enable row level security`;
   await db`alter table ci_chat_messages enable row level security`;
-  schemaReady = true;
 }
 
 async function upsertCompetitor(
@@ -298,24 +307,19 @@ export async function getAnalysisBundle(handle: string): Promise<{
   const competitor = await getCompetitorByHandle(handle);
   if (!competitor) return null;
 
-  const [posts, insights, thumbnails, chats] = await Promise.all([
-    sql()`select * from ci_posts where competitor_id = ${competitor.id} order by published_at desc limit 30`,
-    sql()`select * from ci_insights where competitor_id = ${competitor.id} order by created_at desc limit 10`,
-    sql()`select * from ci_thumbnail_analyses where competitor_id = ${competitor.id} order by updated_at desc limit 12`,
+  const db = sql();
+  const insights =
+    await db`select * from ci_insights where competitor_id = ${competitor.id} order by created_at desc limit 10`;
+  const ids = insights[0]?.full_analysis?.video_ids;
+  // Apply the report's video filter before limits, even after many rescans.
+  const filter =
+    Array.isArray(ids) && ids.length ? db`and video_id in ${db(ids)}` : db``;
+  const [posts, thumbnails, chats] = await Promise.all([
+    db`select * from ci_posts where competitor_id = ${competitor.id} ${filter} order by published_at desc limit 30`,
+    db`select * from ci_thumbnail_analyses where competitor_id = ${competitor.id} ${filter} order by updated_at desc limit 30`,
     sql()`select * from ci_chat_messages where competitor_id = ${competitor.id} order by created_at desc limit 6`,
   ]);
 
-  const ids = insights[0]?.full_analysis?.video_ids;
-  if (Array.isArray(ids)) {
-    const selected = new Set(ids);
-    return {
-      competitor,
-      posts: posts.filter((p) => selected.has(p.video_id)),
-      insights,
-      thumbnails: thumbnails.filter((t) => selected.has(t.video_id)),
-      chats,
-    };
-  }
   return { competitor, posts, insights, thumbnails, chats };
 }
 

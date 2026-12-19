@@ -11,15 +11,17 @@ AI-powered competitor intelligence for YouTube channels. This rebuild is a singl
 - Accepts YouTube handles such as `@MrBeast`
 - Fetches recent videos from YouTube Data API v3
 - Calculates views, likes, comments, and engagement rate
-- Uses Gemini 2.5 Flash for strategic competitor analysis
+- Uses Gemini 3.1 Flash-Lite for strategic competitor analysis
 - Uses Gemini vision input to analyze top video thumbnails on demand
 - Stores competitors, videos, insights, thumbnail reports, and chat history in Supabase Postgres
 - Shows an interactive SaaS-style dashboard with functional tabs:
-  - Strategy
+  - Brief
   - Videos
   - Thumbnails
   - Trends
-  - AI Analyst
+  - Analyst
+
+This is a shared workspace. Without access controls, anyone who can visit the site can read saved reports and recent questions, and can use the site's API quota. Avoid confidential inputs. Protect the deployment before connecting a paid API key or sharing it with an untrusted audience.
 
 ## Architecture
 
@@ -28,7 +30,8 @@ flowchart LR
   User["User"] --> Next["Next.js app on Vercel"]
   Next --> API["Next.js API routes"]
   API --> YouTube["YouTube Data API v3"]
-  API --> Gemini["Gemini 2.5 Flash"]
+  API --> Gemini["Gemini 3.1 Flash-Lite"]
+  API --> OpenAI["OpenAI Responses API (optional)"]
   API --> Supabase["Supabase Postgres"]
   Supabase --> API
   API --> Next
@@ -42,7 +45,10 @@ Create `.env.local` locally and add the same variables in Vercel.
 DATABASE_URL=postgresql://postgres.PROJECT_REF:YOUR_PASSWORD@aws-1-ap-northeast-1.pooler.supabase.com:5432/postgres
 YOUTUBE_API_KEY=your_youtube_data_api_v3_key
 GEMINI_API_KEY=your_gemini_api_key
-GEMINI_MODEL=gemini-2.5-flash
+GEMINI_ANALYSIS_MODEL=gemini-3.1-flash-lite
+GEMINI_MODEL=gemini-flash-lite-latest
+OPENAI_API_KEY=
+OPENAI_MODEL=gpt-6.1-terra
 DEFAULT_VIDEO_LIMIT=12
 ```
 
@@ -51,7 +57,7 @@ For Vercel serverless functions, Supabase recommends a pooler connection string.
 ## Local Run
 
 ```bash
-npm install
+npm ci
 npm run dev
 ```
 
@@ -95,30 +101,14 @@ database/schema.sql
 
 ## Deploy To Vercel
 
-1. Push this folder to GitHub.
-2. Go to Vercel.
-3. Click **Add New Project**.
-4. Import the GitHub repository.
-5. Framework preset: **Next.js**.
-6. Root directory:
+For the connected project, pushing to `main` starts a production build. For a fresh deployment:
 
-```text
-competitor-intelligence-vercel
-```
-
-If your repo contains only this project, leave root directory blank.
-
-7. Add environment variables:
-
-```env
-DATABASE_URL=your_supabase_pooler_url
-YOUTUBE_API_KEY=your_youtube_key
-GEMINI_API_KEY=your_gemini_key
-GEMINI_MODEL=gemini-2.5-flash
-DEFAULT_VIDEO_LIMIT=12
-```
-
-8. Deploy.
+1. Push the tracked files to GitHub. Keep `.env.local`, `.next` and `node_modules` out of Git.
+2. On Vercel, choose **Add New Project** and import the repository.
+3. Select **Next.js**. Leave the root directory as `./` for this repo, where `package.json` is located. Use the default install, build and output settings.
+4. Under **Environment Variables**, add `DATABASE_URL`, `YOUTUBE_API_KEY` and `GEMINI_API_KEY` for **Production**. The model names and video limit above are optional overrides.
+5. Choose **Deploy**. Check that `/api/health` reports `"database": "ready"`, run an analysis, then reload to verify that the report was saved.
+6. Optional: enable API billing for an OpenAI project and create an API key. In the Vercel project's **Settings > Environment Variables**, add `OPENAI_API_KEY` for Production. Redeploy from the latest main commit. A ChatGPT subscription is separate from API billing.
 
 ## API Routes
 
@@ -127,7 +117,7 @@ Analyze core strategy:
 ```bash
 curl -X POST https://your-app.vercel.app/api/analyze \
   -H "Content-Type: application/json" \
-  -d "{\"handle\":\"@MrBeast\",\"includeThumbnails\":true}"
+  -d "{\"handle\":\"@MrBeast\",\"maxResults\":12}"
 ```
 
 Analyze stored thumbnails:
@@ -155,6 +145,6 @@ curl -X POST https://your-app.vercel.app/api/chat \
 ## Deployment Notes
 
 - Do not commit `.env.local`.
-- Keep Gemini, YouTube, and database keys only in Vercel environment variables.
+- Keep all provider and database keys server-side. Never prefix them with `NEXT_PUBLIC_`.
 - If a long competitor scan times out, lower `DEFAULT_VIDEO_LIMIT` to `8`.
 - Thumbnail analysis runs from its own dashboard button/API route so the core scan stays fast on Vercel.

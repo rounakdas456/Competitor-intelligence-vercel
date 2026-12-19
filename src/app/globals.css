@@ -94,7 +94,7 @@ aside {
   font-size: 11px;
   text-transform: uppercase;
   font-weight: 700;
-  letter-spacing: 0.08em;
+  letter-spacing: 0;
 }
 .sideTitle {
   color: #a5b5ac;
@@ -164,6 +164,7 @@ nav button:hover,
   max-width: 1540px;
   padding: 0 4% 64px;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 header,
 .heading,
@@ -242,8 +243,14 @@ h1 {
   margin: 7px 0 9px;
   font-weight: 650;
 }
-.meta span {
-  margin: 0 6px;
+.meta time {
+  display: inline-block;
+  margin-left: 10px;
+  padding-left: 10px;
+  border-left: 1px solid var(--line);
+}
+.outline {
+  flex: none;
 }
 .outline,
 select,
@@ -344,6 +351,76 @@ details p,
 }
 .takeaway li + li {
   margin-top: 4px;
+}
+.signals {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 12px;
+  background: #e7eee7;
+  border-inline-start: 3px solid #719d86;
+}
+.signals li {
+  display: flex;
+  gap: 16px;
+  align-items: baseline;
+  padding: 13px 0;
+  margin-inline: 18px;
+}
+.signals li + li {
+  border-top: 1px solid #cfdcd3;
+}
+.signals span {
+  flex: none;
+  font:
+    600 13px ui-monospace,
+    monospace;
+  color: var(--green);
+}
+.tone {
+  margin-top: 26px;
+  max-width: 580px;
+}
+.tone h3 {
+  font-size: 15px;
+  margin: 0;
+}
+.spectrum,
+.legend,
+.legend span {
+  display: flex;
+  align-items: center;
+}
+.spectrum {
+  margin: 12px 0;
+  border-radius: 3px;
+  overflow: hidden;
+}
+.spectrum span {
+  height: 10px;
+}
+.legend {
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.legend span {
+  gap: 5px;
+  text-transform: capitalize;
+}
+.legend i {
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+}
+.positive {
+  background: var(--green);
+}
+.neutral {
+  background: #8292a2;
+}
+.negative {
+  background: #b25f4d;
 }
 .topVideo {
   align-self: start;
@@ -447,6 +524,10 @@ details p {
 .ask label {
   font-weight: 600;
 }
+.ask small {
+  display: block;
+  margin-top: 4px;
+}
 .ask textarea {
   display: block;
   width: 100%;
@@ -544,6 +625,18 @@ details p {
     font-size: 12px;
     flex-shrink: 0;
   }
+  nav {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1.42fr 1fr 1fr;
+    gap: 1px;
+  }
+  nav button {
+    padding: 5px 0;
+    flex-direction: column;
+    gap: 3px;
+    justify-content: center;
+    font-size: 11px;
+  }
   .watchlist img {
     width: 18px;
     height: 18px;
@@ -572,7 +665,12 @@ details p {
     font-size: 30px;
   }
   .outline {
-    font-size: 12px;
+    width: 42px;
+    height: 42px;
+    justify-content: center;
+  }
+  .outline span {
+    display: none;
   }
   .stats {
     grid-template-columns: 1fr 1fr;
@@ -587,7 +685,7 @@ details p {
     grid-template-columns: 1fr;
   }
   .videoRow {
-    grid-template-columns: 68px minmax(0, 1fr) 56px;
+    grid-template-columns: 68px minmax(0, 1fr) 76px;
     gap: 7px;
   }
   .videoRow > svg {
@@ -595,6 +693,10 @@ details p {
   }
   .videoRow strong {
     font-size: 13px;
+  }
+  .videoRow small,
+  .videoRow span {
+    font-size: 12px;
   }
   .reading h3 {
     font-size: 23px;

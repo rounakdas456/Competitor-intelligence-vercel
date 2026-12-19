@@ -89,6 +89,45 @@ async function api<T>(url: string, body?: object): Promise<T> {
 const saved = (handle: string) =>
   api<Report>("insights/" + encodeURIComponent(handle));
 
+function PackagingTone({ tone }: { tone: StrategyInsight["sentiment"] }) {
+  if (!tone) return null;
+  const segments = (["positive", "neutral", "negative"] as const).map(
+    (label) => ({
+      label,
+      value: Number(tone[label]),
+    }),
+  );
+  const total = segments.reduce((sum, item) => sum + item.value, 0);
+  if (
+    !Number.isFinite(total) ||
+    total <= 0 ||
+    segments.some((s) => s.value < 0)
+  )
+    return null;
+
+  return (
+    <section
+      className="tone"
+      aria-label="Estimated tone of titles and descriptions"
+    >
+      <h3>Title &amp; description tone</h3>
+      <div className="spectrum" aria-hidden="true">
+        {segments.map(({ label, value }) => (
+          <span key={label} className={label} style={{ flex: value }} />
+        ))}
+      </div>
+      <div className="legend">
+        {segments.map(({ label, value }) => (
+          <span key={label}>
+            <i className={label} />
+            {label} {Math.round((value / total) * 100)}%
+          </span>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 export default function Workspace() {
   const [channels, setChannels] = useState<StoredCompetitor[]>([]);
   const [report, setReport] = useState<Report | null>(null);
@@ -180,6 +219,8 @@ export default function Workspace() {
   const chosen = videos.find((v) => v.video_id === videoId);
   const thumb = report?.thumbnails.find((t) => t.video_id === videoId);
   const insight = report?.insight?.full_analysis;
+  const responses = strings(insight?.recommended_response);
+  const observations = strings(insight?.strategic_insights);
   const visible = videos
     .filter((v) => v.title.toLowerCase().includes(query.toLowerCase()))
     .sort((a, b) =>
@@ -231,6 +272,7 @@ export default function Workspace() {
           {tabs.map(({ name, icon: Icon }) => (
             <button
               key={name}
+              aria-pressed={tab === name}
               className={tab === name ? "active" : ""}
               disabled={!report}
               onClick={() => setTab(name)}
@@ -256,6 +298,7 @@ export default function Workspace() {
             <button
               disabled={!!busy}
               className={report?.channel.id === c.id ? "selected" : ""}
+              aria-pressed={report?.channel.id === c.id}
               key={c.id}
               onClick={() =>
                 run("Opening report", async () => show(await saved(c.handle)))
@@ -332,18 +375,23 @@ export default function Workspace() {
                 <div className="overline">Channel dossier</div>
                 <h1>{report.channel.title || report.channel.handle}</h1>
                 <div className="meta">
-                  {report.channel.handle} <span>·</span>{" "}
-                  {report.insight &&
-                    "Report from " + date(report.insight.created_at)}
+                  {report.channel.handle}
+                  {report.insight && (
+                    <time dateTime={report.insight.created_at}>
+                      {date(report.insight.created_at)}
+                    </time>
+                  )}
                 </div>
               </div>
               <button
                 className="outline"
+                aria-label="Refresh report"
+                title="Refresh report"
                 disabled={!!busy}
                 onClick={() => scan(report.channel.handle)}
               >
                 <RefreshCw size={15} />
-                Refresh report
+                <span>Refresh report</span>
               </button>
             </div>
             <div className="stats">
@@ -404,17 +452,19 @@ export default function Workspace() {
                     </div>
                     <h3>{insight?.content_theme || "No summary available"}</h3>
                     <p>{insight?.strategy_summary}</p>
-                    <div className="takeaway">
-                      <Target size={18} />
-                      <div>
-                        <b>Competitive response</b>
-                        <ul>
-                          {strings(insight?.recommended_response).map((x) => (
-                            <li key={x}>{x}</li>
-                          ))}
-                        </ul>
+                    {responses.length > 0 && (
+                      <div className="takeaway">
+                        <Target size={18} />
+                        <div>
+                          <b>Competitive response</b>
+                          <ul>
+                            {responses.map((x) => (
+                              <li key={x}>{x}</li>
+                            ))}
+                          </ul>
+                        </div>
                       </div>
-                    </div>
+                    )}
                   </article>
                   <section className="topVideo">
                     {ranked[0] && (
@@ -450,12 +500,30 @@ export default function Workspace() {
                   </section>
                 </div>
                 <h2>Strategic signals</h2>
+                {observations.length > 0 && (
+                  <ol className="signals">
+                    {observations.map((item, i) => (
+                      <li key={i}>
+                        <span aria-hidden="true">
+                          {String(i + 1).padStart(2, "0")}
+                        </span>
+                        {item}
+                      </li>
+                    ))}
+                  </ol>
+                )}
                 {[
                   ["Performance drivers", insight?.virality_reason],
                   ["Audience & motivation", insight?.audience_type],
                   ["Emotional hook", insight?.emotional_hook],
                   ["Positioning", insight?.positioning_strategy],
                   ["Upload cadence", insight?.upload_consistency],
+                  ["Creator branding", insight?.creator_branding],
+                  ["Marketing angle", insight?.marketing_angle],
+                  [
+                    "Storytelling patterns",
+                    strings(insight?.storytelling_patterns).join(" "),
+                  ],
                 ]
                   .filter((x) => x[1])
                   .map(([k, v], i) => (
@@ -467,6 +535,7 @@ export default function Workspace() {
                       <p>{v}</p>
                     </details>
                   ))}
+                <PackagingTone tone={insight?.sentiment} />
               </>
             )}
             {tab === "Videos" && (
@@ -499,12 +568,15 @@ export default function Workspace() {
                     <img src={v.thumbnail_url || undefined} alt="" />
                     <div>
                       <strong>{v.title}</strong>
-                      <small>{date(v.published_at)}</small>
+                      <small>
+                        {date(v.published_at)} · {compact(v.likes)} likes ·{" "}
+                        {compact(v.comments)} comments
+                      </small>
                     </div>
                     <span>
                       {compact(v.views)} views
                       <br />
-                      {Number(v.engagement_rate).toFixed(2)}%
+                      {Number(v.engagement_rate).toFixed(2)}% eng.
                     </span>
                     <ArrowUpRight size={16} />
                   </a>
@@ -623,8 +695,13 @@ export default function Workspace() {
                   <label htmlFor="question">
                     Question about {report.channel.title}
                   </label>
+                  <small id="chat-visibility">
+                    Questions and replies are visible to everyone with access to
+                    this site.
+                  </small>
                   <textarea
                     id="question"
+                    aria-describedby="chat-visibility"
                     maxLength={1200}
                     value={question}
                     onChange={(e) => setQuestion(e.target.value)}

@@ -7,7 +7,7 @@ import {
 } from "@/lib/db";
 import { optionalEnv } from "@/lib/env";
 import { calculateKpis, normalizeHandle } from "@/lib/metrics";
-import { fetchChannelAnalysis } from "@/lib/youtube";
+import { ChannelNotFoundError, fetchChannelAnalysis } from "@/lib/youtube";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -16,6 +16,15 @@ export const maxDuration = 60;
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
+    if (
+      typeof body?.handle !== "string" ||
+      !/^@?[^\s@/?#]{1,100}$/u.test(body.handle.trim())
+    ) {
+      return NextResponse.json(
+        { error: "Enter a YouTube @handle, for example @MrBeast." },
+        { status: 400 },
+      );
+    }
     const handle = normalizeHandle(body.handle || "");
     const includeThumbnails = body.includeThumbnails === true;
     const maxResults = Math.max(
@@ -83,7 +92,7 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     return NextResponse.json(
       { error: error instanceof Error ? error.message : "Analysis failed" },
-      { status: 500 },
+      { status: error instanceof ChannelNotFoundError ? 404 : 500 },
     );
   }
 }
